@@ -6,6 +6,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,13 +31,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Android
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
@@ -74,6 +77,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,12 +90,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -104,17 +112,18 @@ import com.oneclick.cleaner.ui.theme.OneClickCleanerTheme
 import com.oneclick.cleaner.ui.theme.ThemeMode
 import com.oneclick.cleaner.util.AppCacheItem
 import com.oneclick.cleaner.util.PermissionAndStorageHelper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class MainTab {
     HOME,
-    SETTINGS
+    SETTINGS,
 }
 
 enum class AppLanguageOption(val languageTag: String) {
     SYSTEM(""),
     KOREAN("ko"),
-    ENGLISH("en")
+    ENGLISH("en"),
 }
 
 class MainActivity : AppCompatActivity() {
@@ -126,24 +135,92 @@ class MainActivity : AppCompatActivity() {
         setContent {
             val cleanerViewModel: CleanerViewModel = viewModel()
             val uiState by cleanerViewModel.uiState.collectAsStateWithLifecycle()
+            var showSplash by rememberSaveable { mutableStateOf(!hasShownSplashInProcess) }
 
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                 cleanerViewModel.onResumeCheck()
             }
 
             OneClickCleanerTheme(themeMode = uiState.themeMode) {
-                OneClickCleanerApp(
-                    uiState = uiState,
-                    onRefresh = cleanerViewModel::refreshPermissionsAndScan,
-                    onToggleApp = cleanerViewModel::toggleAppSelection,
-                    onSelectAll = cleanerViewModel::selectAllApps,
-                    onDeselectAll = cleanerViewModel::deselectAllApps,
-                    onStartCleaning = cleanerViewModel::startAutoCleaning,
-                    onStopCleaning = cleanerViewModel::stopAutoCleaning,
-                    onThemeModeChange = cleanerViewModel::setThemeMode
-                )
+                Crossfade(
+                    targetState = showSplash,
+                    animationSpec = tween(durationMillis = 350),
+                    label = "splash_to_main_transition",
+                ) { isSplashVisible ->
+                    if (isSplashVisible) {
+                        SplashScreen(
+                            onSplashFinished = {
+                                hasShownSplashInProcess = true
+                                showSplash = false
+                            },
+                        )
+                    } else {
+                        OneClickCleanerApp(
+                            uiState = uiState,
+                            onRefresh = cleanerViewModel::refreshPermissionsAndScan,
+                            onToggleApp = cleanerViewModel::toggleAppSelection,
+                            onSelectAll = cleanerViewModel::selectAllApps,
+                            onDeselectAll = cleanerViewModel::deselectAllApps,
+                            onSelectLargeCache = cleanerViewModel::selectLargeCacheApps,
+                            onStartCleaning = cleanerViewModel::startAutoCleaning,
+                            onStopCleaning = cleanerViewModel::stopAutoCleaning,
+                            onThemeModeChange = cleanerViewModel::setThemeMode,
+                        )
+                    }
+                }
             }
         }
+    }
+
+    companion object {
+        // 화면 회전이나 앱 내 언어 변경(Activity 재생성) 시 스플래시가 중복 재생되지 않도록 유지
+        private var hasShownSplashInProcess: Boolean = false
+    }
+}
+
+@Composable
+private fun SplashScreen(
+    onSplashFinished: () -> Unit,
+) {
+    val fullTitle = stringResource(R.string.app_name)
+    var visibleCount by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(fullTitle) {
+        visibleCount = 0
+        for (i in 1..fullTitle.length) {
+            delay(65L)
+            visibleCount = i
+        }
+        delay(600L)
+        onSplashFinished()
+    }
+
+    val titleGradientBrush = Brush.linearGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.secondary,
+            MaterialTheme.colorScheme.primary,
+            MaterialTheme.colorScheme.tertiary,
+        ),
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = fullTitle.take(visibleCount),
+            style = TextStyle(
+                brush = titleGradientBrush,
+                fontSize = 36.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.5).sp,
+            ),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -155,11 +232,15 @@ private fun OneClickCleanerApp(
     onToggleApp: (String) -> Unit,
     onSelectAll: () -> Unit,
     onDeselectAll: () -> Unit,
+    onSelectLargeCache: () -> Unit,
     onStartCleaning: () -> CleanerViewModel.StartCleaningResult,
     onStopCleaning: () -> Unit,
-    onThemeModeChange: (ThemeMode) -> Unit
+    onThemeModeChange: (ThemeMode) -> Unit,
 ) {
     val context = LocalContext.current
+    val appVersionName = remember(context) {
+        PermissionAndStorageHelper.getAppVersionName(context)
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
@@ -190,45 +271,63 @@ private fun OneClickCleanerApp(
     if (uiState.cleaningProgress.isRunning) {
         CleaningProgressDialog(
             progress = uiState.cleaningProgress,
-            onStop = onStopCleaning
+            onStop = onStopCleaning,
         )
     }
 
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
+                expandedHeight = 68.dp,
                 title = {
-                    Text(
-                        text = when (currentTab) {
-                            MainTab.HOME -> stringResource(R.string.home_title)
-                            MainTab.SETTINGS -> stringResource(R.string.settings_title)
-                        },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = when (currentTab) {
+                                MainTab.HOME -> stringResource(R.string.home_title)
+                                MainTab.SETTINGS -> stringResource(R.string.settings_title)
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(R.string.branding_with_version, appVersionName),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                letterSpacing = 0.25.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 },
                 actions = {
                     if (currentTab == MainTab.HOME) {
                         IconButton(
                             onClick = onRefresh,
-                            enabled = !uiState.isLoadingApps
+                            enabled = !uiState.isLoadingApps,
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
-                                contentDescription = stringResource(R.string.btn_refresh_apps)
+                                contentDescription = stringResource(R.string.btn_refresh_apps),
                             )
                         }
                     }
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground
-                )
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
+                ),
             )
         },
         bottomBar = {
             NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
             ) {
                 NavigationBarItem(
                     selected = currentTab == MainTab.HOME,
@@ -236,15 +335,15 @@ private fun OneClickCleanerApp(
                     icon = {
                         Icon(
                             imageVector = if (currentTab == MainTab.HOME) Icons.Filled.Home else Icons.Outlined.Home,
-                            contentDescription = stringResource(R.string.nav_home)
+                            contentDescription = stringResource(R.string.nav_home),
                         )
                     },
                     label = { Text(text = stringResource(R.string.nav_home)) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                    )
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    ),
                 )
                 NavigationBarItem(
                     selected = currentTab == MainTab.SETTINGS,
@@ -252,20 +351,20 @@ private fun OneClickCleanerApp(
                     icon = {
                         Icon(
                             imageVector = if (currentTab == MainTab.SETTINGS) Icons.Filled.Settings else Icons.Outlined.Settings,
-                            contentDescription = stringResource(R.string.nav_settings)
+                            contentDescription = stringResource(R.string.nav_settings),
                         )
                     },
                     label = { Text(text = stringResource(R.string.nav_settings)) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                    )
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    ),
                 )
             }
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.background,
     ) { innerPadding ->
         when (currentTab) {
             MainTab.HOME -> HomeScreen(
@@ -276,27 +375,27 @@ private fun OneClickCleanerApp(
                 onToggleApp = onToggleApp,
                 onSelectAll = onSelectAll,
                 onDeselectAll = onDeselectAll,
-                onStartCleaningClick = {
-                    when (onStartCleaning()) {
-                        CleanerViewModel.StartCleaningResult.Started -> Unit
-                        CleanerViewModel.StartCleaningResult.NoAppsSelected -> {
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar(selectOneMsg)
-                            }
-                        }
-                        CleanerViewModel.StartCleaningResult.MissingAccessibilityPermission -> {
-                            PermissionAndStorageHelper.openAccessibilitySettings(context)
+                onSelectLargeCache = onSelectLargeCache,
+            ) {
+                when (onStartCleaning()) {
+                    CleanerViewModel.StartCleaningResult.Started -> Unit
+                    CleanerViewModel.StartCleaningResult.NoAppsSelected -> {
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(selectOneMsg)
                         }
                     }
+                    CleanerViewModel.StartCleaningResult.MissingAccessibilityPermission -> {
+                        PermissionAndStorageHelper.openAccessibilitySettings(context)
+                    }
                 }
-            )
+            }
 
             MainTab.SETTINGS -> SettingsScreen(
                 uiState = uiState,
                 contentPadding = innerPadding,
                 onThemeModeChange = onThemeModeChange,
                 onOpenUsageSettings = { PermissionAndStorageHelper.openUsageAccessSettings(context) },
-                onOpenAccessibilitySettings = { PermissionAndStorageHelper.openAccessibilitySettings(context) }
+                onOpenAccessibilitySettings = { PermissionAndStorageHelper.openAccessibilitySettings(context) },
             )
         }
     }
@@ -311,7 +410,8 @@ private fun HomeScreen(
     onToggleApp: (String) -> Unit,
     onSelectAll: () -> Unit,
     onDeselectAll: () -> Unit,
-    onStartCleaningClick: () -> Unit
+    onSelectLargeCache: () -> Unit,
+    onStartCleaningClick: () -> Unit,
 ) {
     val context = LocalContext.current
 
@@ -320,7 +420,7 @@ private fun HomeScreen(
             .fillMaxSize()
             .padding(contentPadding),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // 1. 권한 미허용 시 원터치 이동 카드 배너 표시
         if (!uiState.allPermissionsGranted) {
@@ -329,7 +429,7 @@ private fun HomeScreen(
                     hasUsagePermission = uiState.hasUsageStatsPermission,
                     hasAccessibilityPermission = uiState.hasAccessibilityPermission,
                     onGrantUsageClick = onOpenUsageSettings,
-                    onGrantAccessibilityClick = onOpenAccessibilitySettings
+                    onGrantAccessibilityClick = onOpenAccessibilitySettings,
                 )
             }
         }
@@ -342,35 +442,74 @@ private fun HomeScreen(
                 selectedCacheFormatted = Formatter.formatFileSize(context, uiState.selectedCacheBytes),
                 hasUsagePermission = uiState.hasUsageStatsPermission,
                 isCleaningEnabled = uiState.selectedPackages.isNotEmpty() && !uiState.isLoadingApps,
-                onStartCleaningClick = onStartCleaningClick
+                onStartCleaningClick = onStartCleaningClick,
             )
         }
 
-        // 3. 앱 목록 헤더 + 전체 선택/해제 버튼
+        // 3. 앱 목록 헤더 + '캐시 용량이 큰 앱 선택(5MB+)' + 전체 선택/해제 버튼
         if (uiState.apps.isNotEmpty()) {
             item(key = "list_header") {
                 val allSelected = uiState.selectedPackages.size == uiState.apps.size
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.section_app_list_title, uiState.apps.size),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    TextButton(
-                        onClick = if (allSelected) onDeselectAll else onSelectAll
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = stringResource(
-                                if (allSelected) R.string.action_deselect_all else R.string.action_select_all
-                            )
+                            text = stringResource(R.string.section_app_list_title, uiState.apps.size),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f),
                         )
+                        TextButton(
+                            onClick = if (allSelected) onDeselectAll else onSelectAll,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (allSelected) R.string.action_deselect_all else R.string.action_select_all,
+                                ),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(
+                            onClick = onSelectLargeCache,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FilterList,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_select_large_cache),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
             }
@@ -384,17 +523,17 @@ private fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center
+                        contentAlignment = Alignment.Center,
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                             Text(
                                 text = stringResource(R.string.loading_apps),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -410,14 +549,15 @@ private fun HomeScreen(
             else -> {
                 items(
                     items = uiState.apps,
-                    key = { it.packageName }
+                    key = { appItem -> appItem.packageName },
                 ) { appItem ->
                     AppCacheRowCard(
                         item = appItem,
                         isSelected = appItem.packageName in uiState.selectedPackages,
                         formattedCache = Formatter.formatFileSize(context, appItem.cacheBytes),
-                        onToggle = { onToggleApp(appItem.packageName) }
-                    )
+                    ) {
+                        onToggleApp(appItem.packageName)
+                    }
                 }
             }
         }
@@ -429,39 +569,39 @@ private fun PermissionWarningBanner(
     hasUsagePermission: Boolean,
     hasAccessibilityPermission: Boolean,
     onGrantUsageClick: () -> Unit,
-    onGrantAccessibilityClick: () -> Unit
+    onGrantAccessibilityClick: () -> Unit,
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
                     imageVector = Icons.Default.WarningAmber,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = MaterialTheme.colorScheme.primary,
                 )
                 Column {
                     Text(
                         text = stringResource(R.string.perm_banner_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = stringResource(R.string.perm_banner_subtitle),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -473,7 +613,7 @@ private fun PermissionWarningBanner(
                     description = stringResource(R.string.perm_usage_desc),
                     isGranted = false,
                     buttonLabel = stringResource(R.string.btn_grant),
-                    onClick = onGrantUsageClick
+                    onClick = onGrantUsageClick,
                 )
             }
 
@@ -484,7 +624,7 @@ private fun PermissionWarningBanner(
                     description = stringResource(R.string.perm_accessibility_desc),
                     isGranted = false,
                     buttonLabel = stringResource(R.string.btn_grant),
-                    onClick = onGrantAccessibilityClick
+                    onClick = onGrantAccessibilityClick,
                 )
             }
         }
@@ -498,80 +638,97 @@ private fun PermissionQuickActionRow(
     description: String,
     isGranted: Boolean,
     buttonLabel: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center
+            // 상단 행: 아이콘 + 권한 이름(Modifier.weight(1f)) + 우측 상태 배지(한 줄 고정)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(22.dp)
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+
+                PermissionStatusChip(isGranted = isGranted)
             }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    PermissionStatusChip(isGranted = isGranted)
-                }
-                Spacer(modifier = Modifier.height(2.dp))
+            // 하단 행: 권한 설명(Modifier.weight(1f)) + 액션 버튼
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 46.dp),
                 )
-            }
 
-            if (isGranted) {
-                OutlinedButton(
-                    onClick = onClick,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = buttonLabel,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            } else {
-                FilledTonalButton(
-                    onClick = onClick,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Text(
-                        text = buttonLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                if (isGranted) {
+                    OutlinedButton(
+                        onClick = onClick,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = buttonLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onClick,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Text(
+                            text = buttonLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -593,16 +750,18 @@ private fun PermissionStatusChip(isGranted: Boolean) {
 
     Surface(
         shape = RoundedCornerShape(50),
-        color = bgColor
+        color = bgColor,
     ) {
         Text(
             text = stringResource(
-                if (isGranted) R.string.perm_status_granted else R.string.perm_status_denied
+                if (isGranted) R.string.perm_status_granted else R.string.perm_status_denied,
             ),
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
             color = contentColor,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
 }
@@ -614,47 +773,41 @@ private fun CacheSummaryHeroCard(
     selectedCacheFormatted: String,
     hasUsagePermission: Boolean,
     isCleaningEnabled: Boolean,
-    onStartCleaningClick: () -> Unit
+    onStartCleaningClick: () -> Unit,
 ) {
     val gradientBrush = Brush.linearGradient(
         colors = listOf(
             MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        )
+            MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
     )
 
     Card(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(gradientBrush)
-                .padding(22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = 22.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(
-                imageVector = Icons.Default.AutoAwesome,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(32.dp)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = stringResource(R.string.summary_total_cache_label),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = totalCacheFormatted,
                 style = MaterialTheme.typography.displaySmall,
                 fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = if (hasUsagePermission) {
                     pluralStringResource(
@@ -667,10 +820,10 @@ private fun CacheSummaryHeroCard(
                     stringResource(R.string.usage_permission_required_hint)
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             Button(
                 onClick = onStartCleaningClick,
@@ -678,21 +831,21 @@ private fun CacheSummaryHeroCard(
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
                 contentPadding = PaddingValues(vertical = 14.dp, horizontal = 24.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(
                     imageVector = Icons.Default.CleaningServices,
                     contentDescription = null,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(20.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = stringResource(R.string.btn_start_cleaning),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
                 )
             }
         }
@@ -704,23 +857,23 @@ private fun AppCacheRowCard(
     item: AppCacheItem,
     isSelected: Boolean,
     formattedCache: String,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
         ),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onToggle)
+            .clickable(onClick = onToggle),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             if (item.icon != null) {
                 Image(
@@ -728,7 +881,7 @@ private fun AppCacheRowCard(
                     contentDescription = item.appName,
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(12.dp)),
                 )
             } else {
                 Box(
@@ -736,12 +889,12 @@ private fun AppCacheRowCard(
                         .size(44.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.secondaryContainer),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Default.Android,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                 }
             }
@@ -755,14 +908,14 @@ private fun AppCacheRowCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = item.packageName,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -776,14 +929,16 @@ private fun AppCacheRowCard(
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
-                }
+                },
+                maxLines = 1,
+                softWrap = false,
             )
 
             Spacer(modifier = Modifier.width(4.dp))
 
             Checkbox(
                 checked = isSelected,
-                onCheckedChange = { onToggle() }
+                onCheckedChange = { onToggle() },
             )
         }
     }
@@ -794,33 +949,33 @@ private fun EmptyAppsCard() {
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 36.dp, horizontal = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = Icons.Default.CheckCircle,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(42.dp)
+                modifier = Modifier.size(42.dp),
             )
             Text(
                 text = stringResource(R.string.empty_cache_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
                 text = stringResource(R.string.empty_cache_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -829,7 +984,7 @@ private fun EmptyAppsCard() {
 @Composable
 private fun CleaningProgressDialog(
     progress: CleaningProgress,
-    onStop: () -> Unit
+    onStop: () -> Unit,
 ) {
     val fraction = if (progress.totalCount > 0) {
         (progress.currentIndex.toFloat() / progress.totalCount.toFloat()).coerceIn(0f, 1f)
@@ -843,7 +998,7 @@ private fun CleaningProgressDialog(
             Text(
                 text = stringResource(R.string.cleaning_in_progress_title),
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
             )
         },
         text = {
@@ -851,34 +1006,34 @@ private fun CleaningProgressDialog(
                 Text(
                     text = stringResource(R.string.cleaning_current_app, progress.currentAppName),
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
                 )
                 LinearProgressIndicator(
                     progress = { fraction },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(8.dp)
-                        .clip(RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(50)),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.End,
                 ) {
                     Text(
                         text = stringResource(
                             R.string.cleaning_progress_count,
                             progress.currentIndex,
-                            progress.totalCount
+                            progress.totalCount,
                         ),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
                     )
                 }
                 Text(
                     text = stringResource(R.string.cleaning_hint),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
@@ -887,11 +1042,11 @@ private fun CleaningProgressDialog(
                 Text(
                     text = stringResource(R.string.btn_stop_cleaning),
                     color = MaterialTheme.colorScheme.error,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
                 )
             }
         },
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     )
 }
 
@@ -901,7 +1056,7 @@ private fun SettingsScreen(
     contentPadding: PaddingValues,
     onThemeModeChange: (ThemeMode) -> Unit,
     onOpenUsageSettings: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit
+    onOpenAccessibilitySettings: () -> Unit,
 ) {
     var currentLanguageOption by remember { mutableStateOf(resolveCurrentLanguageOption()) }
 
@@ -915,30 +1070,30 @@ private fun SettingsScreen(
             .padding(contentPadding)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // 1. 테마 설정 카드
         SettingsSectionCard(
             icon = Icons.Default.DarkMode,
             title = stringResource(R.string.settings_section_theme),
-            subtitle = stringResource(R.string.settings_theme_desc)
+            subtitle = stringResource(R.string.settings_theme_desc),
         ) {
             SettingsRadioRow(
                 label = stringResource(R.string.theme_system),
                 selected = uiState.themeMode == ThemeMode.SYSTEM,
-                onClick = { onThemeModeChange(ThemeMode.SYSTEM) }
+                onClick = { onThemeModeChange(ThemeMode.SYSTEM) },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SettingsRadioRow(
                 label = stringResource(R.string.theme_light),
                 selected = uiState.themeMode == ThemeMode.LIGHT,
-                onClick = { onThemeModeChange(ThemeMode.LIGHT) }
+                onClick = { onThemeModeChange(ThemeMode.LIGHT) },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SettingsRadioRow(
                 label = stringResource(R.string.theme_dark),
                 selected = uiState.themeMode == ThemeMode.DARK,
-                onClick = { onThemeModeChange(ThemeMode.DARK) }
+                onClick = { onThemeModeChange(ThemeMode.DARK) },
             )
         }
 
@@ -946,7 +1101,7 @@ private fun SettingsScreen(
         SettingsSectionCard(
             icon = Icons.Default.Language,
             title = stringResource(R.string.settings_section_language),
-            subtitle = stringResource(R.string.settings_language_desc)
+            subtitle = stringResource(R.string.settings_language_desc),
         ) {
             SettingsRadioRow(
                 label = stringResource(R.string.lang_system),
@@ -954,7 +1109,7 @@ private fun SettingsScreen(
                 onClick = {
                     currentLanguageOption = AppLanguageOption.SYSTEM
                     applyApplicationLanguage(AppLanguageOption.SYSTEM)
-                }
+                },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SettingsRadioRow(
@@ -963,7 +1118,7 @@ private fun SettingsScreen(
                 onClick = {
                     currentLanguageOption = AppLanguageOption.KOREAN
                     applyApplicationLanguage(AppLanguageOption.KOREAN)
-                }
+                },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SettingsRadioRow(
@@ -972,7 +1127,7 @@ private fun SettingsScreen(
                 onClick = {
                     currentLanguageOption = AppLanguageOption.ENGLISH
                     applyApplicationLanguage(AppLanguageOption.ENGLISH)
-                }
+                },
             )
         }
 
@@ -980,11 +1135,11 @@ private fun SettingsScreen(
         SettingsSectionCard(
             icon = Icons.Default.Security,
             title = stringResource(R.string.settings_section_permissions),
-            subtitle = stringResource(R.string.settings_permissions_desc)
+            subtitle = stringResource(R.string.settings_permissions_desc),
         ) {
             Column(
                 modifier = Modifier.padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 PermissionQuickActionRow(
                     icon = Icons.Default.DataUsage,
@@ -992,9 +1147,9 @@ private fun SettingsScreen(
                     description = stringResource(R.string.perm_usage_desc),
                     isGranted = uiState.hasUsageStatsPermission,
                     buttonLabel = stringResource(
-                        if (uiState.hasUsageStatsPermission) R.string.btn_open_settings else R.string.btn_grant
+                        if (uiState.hasUsageStatsPermission) R.string.btn_open_settings else R.string.btn_grant,
                     ),
-                    onClick = onOpenUsageSettings
+                    onClick = onOpenUsageSettings,
                 )
                 PermissionQuickActionRow(
                     icon = Icons.Default.AccessibilityNew,
@@ -1002,9 +1157,100 @@ private fun SettingsScreen(
                     description = stringResource(R.string.perm_accessibility_desc),
                     isGranted = uiState.hasAccessibilityPermission,
                     buttonLabel = stringResource(
-                        if (uiState.hasAccessibilityPermission) R.string.btn_open_settings else R.string.btn_grant
+                        if (uiState.hasAccessibilityPermission) R.string.btn_open_settings else R.string.btn_grant,
                     ),
-                    onClick = onOpenAccessibilitySettings
+                    onClick = onOpenAccessibilitySettings,
+                )
+            }
+        }
+
+        // 4. GitHub 저장소 링크 카드
+        val uriHandler = LocalUriHandler.current
+        val githubUrl = stringResource(R.string.github_repo_url)
+        GitHubLinkCard(
+            onOpenGitHub = {
+                runCatching { uriHandler.openUri(githubUrl) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun GitHubLinkCard(
+    onOpenGitHub: () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenGitHub),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_github),
+                    contentDescription = stringResource(R.string.settings_section_github),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_section_github),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.settings_github_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            FilledTonalButton(
+                onClick = onOpenGitHub,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+            ) {
+                Text(
+                    text = stringResource(R.string.btn_open_github),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -1016,40 +1262,40 @@ private fun SettingsSectionCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
         ),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(16.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = MaterialTheme.colorScheme.primary,
                 )
                 Column {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -1063,7 +1309,7 @@ private fun SettingsSectionCard(
 private fun SettingsRadioRow(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -1072,21 +1318,21 @@ private fun SettingsRadioRow(
             .selectable(
                 selected = selected,
                 onClick = onClick,
-                role = Role.RadioButton
+                role = Role.RadioButton,
             )
             .padding(vertical = 12.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )
         RadioButton(
             selected = selected,
-            onClick = null
+            onClick = null,
         )
     }
 }

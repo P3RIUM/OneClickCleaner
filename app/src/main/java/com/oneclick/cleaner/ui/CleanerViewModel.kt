@@ -177,6 +177,21 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * 현재 선택 상태와 무관하게 캐시 용량이 5MB 이상인 앱만 선택하고,
+     * 5MB 미만인 앱은 모두 선택 해제합니다.
+     */
+    fun selectLargeCacheApps() {
+        internalState.update { current ->
+            val largeCachePackages = current.apps
+                .asSequence()
+                .filter { it.cacheBytes >= LARGE_CACHE_THRESHOLD_BYTES }
+                .map { it.packageName }
+                .toSet()
+            current.copy(selectedPackages = largeCachePackages)
+        }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
             userPreferences.setThemeMode(mode)
@@ -227,5 +242,8 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
     companion object {
         // Android 파일시스템 빈 캐시 디렉토리 기본 블록(12~32KB)을 제외하고 실질적 캐시가 있는 앱 자동 선택 기준
         private const val MIN_AUTO_SELECT_CACHE_BYTES = 64L * 1024L
+
+        // '캐시 용량이 큰 앱 선택' 기준: 5MB (5 * 1024 * 1024 bytes)
+        const val LARGE_CACHE_THRESHOLD_BYTES = 5L * 1024L * 1024L
     }
 }

@@ -31,6 +31,24 @@ data class AppCacheItem(
 object PermissionAndStorageHelper {
 
     /**
+     * PackageManager의 getPackageInfo를 통해 현재 앱의 versionName을 동적으로 읽어옵니다.
+     */
+    fun getAppVersionName(context: Context): String {
+        return runCatching {
+            val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+            packageInfo.versionName?.removePrefix("v").orEmpty().ifBlank { "1.0.0" }
+        }.getOrDefault("1.0.0")
+    }
+
+    /**
      * StorageStatsManager가 정밀 캐시 용량을 반환할 수 있도록
      * PACKAGE_USAGE_STATS 권한 허용 여부를 확인합니다.
      */
