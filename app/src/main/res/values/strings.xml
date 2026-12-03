@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OneClick Cleaner</string>
+    <string name="accessibility_service_label">OneClick Cache Cleaner</string>
+    <string name="accessibility_service_description">Automatically taps Storage and Clear Cache in system App Info screens for selected apps. No personal data is collected or transmitted.</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Home Screen -->
+    <string name="home_title">OneClick Cleaner</string>
+    <string name="summary_total_cache_label">Clearable Cache</string>
+    <plurals name="summary_selected_info">
+        <item quantity="one">%1$d app selected · %2$s</item>
+        <item quantity="other">%1$d apps selected · %2$s</item>
+    </plurals>
+    <string name="btn_start_cleaning">Start Cache Cleaning</string>
+    <string name="btn_refresh_apps">Refresh</string>
+    <string name="section_app_list_title">Installed Apps (%1$d)</string>
+    <string name="action_select_all">Select All</string>
+    <string name="action_deselect_all">Deselect All</string>
+    <string name="loading_apps">Scanning app cache sizes…</string>
+    <string name="empty_cache_title">All Clean!</string>
+    <string name="empty_cache_subtitle">No user apps were found on this device.</string>
+    <string name="usage_permission_required_hint">Allow Usage Access permission above to scan app cache sizes.</string>
+
+    <!-- Permissions -->
+    <string name="perm_banner_title">Permissions Required</string>
+    <string name="perm_banner_subtitle">Enable the permissions below to scan cache sizes and automate cache cleaning in one tap.</string>
+    <string name="perm_usage_title">Usage Access Permission</string>
+    <string name="perm_usage_desc">Required to read each app\'s cache size via StorageStatsManager.</string>
+    <string name="perm_accessibility_title">Accessibility Service</string>
+    <string name="perm_accessibility_desc">Required to automatically tap Storage and Clear Cache buttons.</string>
+    <string name="perm_status_granted">Enabled</string>
+    <string name="perm_status_denied">Required</string>
+    <string name="btn_grant">Allow</string>
+    <string name="btn_open_settings">Manage</string>
+
+    <!-- Cleaning Progress & Messages -->
+    <string name="cleaning_in_progress_title">Cleaning Cache Automatically…</string>
+    <string name="cleaning_current_app">Processing: %1$s</string>
+    <string name="cleaning_progress_count">%1$d / %2$d</string>
+    <string name="cleaning_hint">System App Info screens will open and close automatically. Touch Stop anytime to cancel.</string>
+    <string name="btn_stop_cleaning">Stop</string>
+    <plurals name="msg_cleaning_completed">
+        <item quantity="one">Finished cleaning %1$d app.</item>
+        <item quantity="other">Finished cleaning %1$d apps.</item>
+    </plurals>
+    <string name="msg_cleaning_stopped">Cache cleaning stopped.</string>
+    <string name="msg_select_at_least_one">Please select at least one app to clean.</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_theme">Theme</string>
+    <string name="settings_theme_desc">Choose how OneClick Cleaner looks</string>
+    <string name="theme_system">System Default</string>
+    <string name="theme_light">Light Mode</string>
+    <string name="theme_dark">Dark Mode</string>
+
+    <string name="settings_section_language">Language</string>
+    <string name="settings_language_desc">Choose your preferred app language</string>
+    <string name="lang_system">System Default</string>
+    <string name="lang_korean">한국어</string>
+    <string name="lang_english">English</string>
+
+    <string name="settings_section_permissions">Permissions</string>
+    <string name="settings_permissions_desc">Check permission status and jump directly to system settings</string>
+</resources>

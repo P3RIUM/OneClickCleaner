@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">원클릭 클리너</string>
+    <string name="accessibility_service_label">원클릭 자동 캐시 정리</string>
+    <string name="accessibility_service_description">선택한 앱의 시스템 앱 정보 화면에서 \'저장공간\'과 \'캐시 삭제\' 버튼을 자동으로 클릭하여 캐시를 정리합니다. 어떠한 개인정보도 수집하거나 외부로 전송하지 않습니다.</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">홈</string>
+    <string name="nav_settings">설정</string>
+
+    <!-- Home Screen -->
+    <string name="home_title">원클릭 클리너</string>
+    <string name="summary_total_cache_label">삭제 가능한 총 캐시</string>
+    <plurals name="summary_selected_info">
+        <item quantity="other">%1$d개 앱 선택됨 · %2$s</item>
+    </plurals>
+    <string name="btn_start_cleaning">캐시 정리 시작</string>
+    <string name="btn_refresh_apps">새로고침</string>
+    <string name="section_app_list_title">설치된 앱 목록 (%1$d)</string>
+    <string name="action_select_all">전체 선택</string>
+    <string name="action_deselect_all">선택 해제</string>
+    <string name="loading_apps">앱 캐시 용량을 분석하는 중…</string>
+    <string name="empty_cache_title">깨끗합니다!</string>
+    <string name="empty_cache_subtitle">표시할 사용자 설치 앱이 없습니다.</string>
+    <string name="usage_permission_required_hint">앱별 캐시 용량을 조회하려면 상단 카드에서 사용정보 접근 권한을 허용해 주세요.</string>
+
+    <!-- Permissions -->
+    <string name="perm_banner_title">필수 권한 허용 필요</string>
+    <string name="perm_banner_subtitle">캐시 용량 조회 및 원터치 자동 정리를 위해 아래 권한을 활성화해 주세요.</string>
+    <string name="perm_usage_title">사용정보 접근 권한</string>
+    <string name="perm_usage_desc">StorageStatsManager를 통해 각 앱의 캐시 용량을 조회하기 위해 필요합니다.</string>
+    <string name="perm_accessibility_title">접근성 서비스</string>
+    <string name="perm_accessibility_desc">시스템 설정에서 \'저장공간\' 및 \'캐시 삭제\' 버튼을 자동 클릭하기 위해 필요합니다.</string>
+    <string name="perm_status_granted">허용됨</string>
+    <string name="perm_status_denied">꺼짐</string>
+    <string name="btn_grant">허용하기</string>
+    <string name="btn_open_settings">설정 이동</string>
+
+    <!-- Cleaning Progress & Messages -->
+    <string name="cleaning_in_progress_title">자동 캐시 정리 진행 중…</string>
+    <string name="cleaning_current_app">처리 중: %1$s</string>
+    <string name="cleaning_progress_count">%1$d / %2$d</string>
+    <string name="cleaning_hint">시스템 앱 정보 화면이 자동으로 열리고 닫히며 캐시를 삭제합니다. 언제든 중지할 수 있습니다.</string>
+    <string name="btn_stop_cleaning">중지</string>
+    <plurals name="msg_cleaning_completed">
+        <item quantity="other">총 %1$d개 앱의 캐시 정리를 완료했습니다.</item>
+    </plurals>
+    <string name="msg_cleaning_stopped">캐시 정리가 중지되었습니다.</string>
+    <string name="msg_select_at_least_one">정리할 앱을 하나 이상 선택해 주세요.</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">설정</string>
+    <string name="settings_section_theme">테마 설정</string>
+    <string name="settings_theme_desc">앱의 화면 모드를 선택합니다</string>
+    <string name="theme_system">휴대폰 감지 (시스템 설정)</string>
+    <string name="theme_light">라이트 모드</string>
+    <string name="theme_dark">다크 모드</string>
+
+    <string name="settings_section_language">언어 설정</string>
+    <string name="settings_language_desc">앱에 표시할 언어를 선택합니다</string>
+    <string name="lang_system">휴대폰 감지 (System Default)</string>
+    <string name="lang_korean">한국어</string>
+    <string name="lang_english">English</string>
+
+    <string name="settings_section_permissions">권한 관리</string>
+    <string name="settings_permissions_desc">필수 권한 활성화 상태를 확인하고 시스템 설정으로 바로 이동합니다</string>
+</resources>
