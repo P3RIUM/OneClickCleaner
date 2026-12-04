@@ -40,9 +40,11 @@ class CacheCleanerService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var cleaningJob: Job? = null
+    private var isServiceDestroyed: Boolean = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        isServiceDestroyed = false
         instance = this
     }
 
@@ -62,14 +64,15 @@ class CacheCleanerService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        isServiceDestroyed = true
         instance = null
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private fun runSequentialCleaning(targets: List<TargetApp>) {
-        if (targets.isEmpty()) return
-        cleaningJob?.cancel()
+    private fun runSequentialCleaning(targets: List<TargetApp>): Boolean {
+        if (targets.isEmpty()) return false
+        if (cleaningJob?.isActive == true) return true
 
         cleaningJob = serviceScope.launch {
             var processed = 0
@@ -96,7 +99,6 @@ class CacheCleanerService : AccessibilityService() {
                     delay(280L)
                 }
 
-                returnToMainApp()
                 _progressFlow.value = CleaningProgress(
                     isRunning = false,
                     completedCount = processed,
@@ -104,18 +106,24 @@ class CacheCleanerService : AccessibilityService() {
                     finishedEventId = System.currentTimeMillis(),
                     wasStoppedByUser = false
                 )
-            } catch (e: CancellationException) {
                 returnToMainApp()
+            } catch (e: CancellationException) {
                 _progressFlow.value = CleaningProgress(
                     isRunning = false,
                     completedCount = processed,
                     totalCount = targets.size,
-                    finishedEventId = System.currentTimeMillis(),
-                    wasStoppedByUser = true
+                    finishedEventId = if (isServiceDestroyed) 0L else System.currentTimeMillis(),
+                    wasStoppedByUser = !isServiceDestroyed
                 )
+                if (!isServiceDestroyed) {
+                    returnToMainApp()
+                }
                 throw e
+            } finally {
+                cleaningJob = null
             }
         }
+        return true
     }
 
     private suspend fun cleanSingleApp(targetPackage: String) {
@@ -130,7 +138,8 @@ class CacheCleanerService : AccessibilityService() {
                     Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
             )
         }
-        startActivity(intent)
+        val launched = runCatching { startActivity(intent) }.isSuccess
+        if (!launched) return
         delay(450L)
 
         var openedStorageSubScreen = false
@@ -147,8 +156,7 @@ class CacheCleanerService : AccessibilityService() {
                     break
                 }
 
-                val storageNode = findNodeMatching(root, ::isStorageMenuText)
-                val clickableStorage = storageNode?.let(::findClickableAncestor)
+                val clickableStorage = findClickableNodeMatching(root, ::isStorageMenuText)
                 if (clickableStorage != null) {
                     clickableStorage.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     openedStorageSubScreen = true
@@ -192,12 +200,14 @@ class CacheCleanerService : AccessibilityService() {
             }
         }
 
-        // 4. 뒤로가기로 설정 화면 정리 후 복귀
-        if (openedStorageSubScreen) {
+        // 4. 시스템 설정 화면에 머물러 있을 때만 뒤로가기로 정리 후 복귀 (우리 앱 종료 방지)
+        if (openedStorageSubScreen && (activeSettingsRoot() != null)) {
             performGlobalAction(GLOBAL_ACTION_BACK)
             delay(300L)
         }
-        performGlobalAction(GLOBAL_ACTION_BACK)
+        if (activeSettingsRoot() != null) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+        }
     }
 
     private fun activeSettingsRoot(): AccessibilityNodeInfo? {
@@ -211,6 +221,7 @@ class CacheCleanerService : AccessibilityService() {
     private fun returnToMainApp() {
         runCatching {
             val mainIntent = Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_SKIP_SPLASH, true)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -231,14 +242,14 @@ class CacheCleanerService : AccessibilityService() {
      */
     private fun isStorageMenuText(rawText: String): Boolean {
         val normalized = rawText.trim().lowercase(Locale.ROOT)
-        if (normalized.isEmpty() || normalized.length > 40) return false
+        if (normalized.isEmpty() || (normalized.length > 40)) return false
 
-        // 데이터/캐시 삭제 버튼 텍스트와 혼동 방지
-        if (normalized.contains("clear") || normalized.contains("삭제") || normalized.contains("지우기")) {
+        // 데이터/캐시 삭제 및 저장공간 관리 버튼 텍스트와 혼동 방지
+        if (STORAGE_EXCLUDED_KEYWORDS.any { normalized.contains(it) }) {
             return false
         }
 
-        return normalized in STORAGE_EXACT_KEYWORDS ||
+        return (normalized in STORAGE_EXACT_KEYWORDS) ||
             STORAGE_PREFIX_KEYWORDS.any { normalized.startsWith(it) }
     }
 
@@ -248,7 +259,7 @@ class CacheCleanerService : AccessibilityService() {
      */
     private fun isClearCacheText(rawText: String): Boolean {
         val normalized = rawText.trim().lowercase(Locale.ROOT)
-        if (normalized.isEmpty() || normalized.length > 35) return false
+        if (normalized.isEmpty() || (normalized.length > 35)) return false
 
         // 데이터 초기화 관련 키워드 원천 차단
         if (FORBIDDEN_DATA_KEYWORDS.any { normalized.contains(it) }) {
@@ -256,7 +267,7 @@ class CacheCleanerService : AccessibilityService() {
         }
 
         return CLEAR_CACHE_KEYWORDS.any { keyword ->
-            normalized == keyword || normalized.contains(keyword)
+            (normalized == keyword) || normalized.contains(keyword)
         }
     }
 
@@ -278,6 +289,28 @@ class CacheCleanerService : AccessibilityService() {
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             findNodeMatching(child, predicate)?.let { return it }
+        }
+        return null
+    }
+
+    private fun findClickableNodeMatching(
+        node: AccessibilityNodeInfo?,
+        predicate: (String) -> Boolean
+    ): AccessibilityNodeInfo? {
+        if (node == null) return null
+
+        val text = node.text?.toString().orEmpty()
+        val contentDesc = node.contentDescription?.toString().orEmpty()
+
+        if ((text.isNotBlank() && predicate(text)) ||
+            (contentDesc.isNotBlank() && predicate(contentDesc))
+        ) {
+            findClickableAncestor(node)?.let { return it }
+        }
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            findClickableNodeMatching(child, predicate)?.let { return it }
         }
         return null
     }
@@ -328,25 +361,28 @@ class CacheCleanerService : AccessibilityService() {
 
         private val STORAGE_EXACT_KEYWORDS = setOf(
             // 한국어
-            "저장공간",
-            "저장 공간",
-            "저장공간 및 캐시",
-            "저장 공간 및 캐시",
             "저장소",
             "스토리지",
             // 영어
-            "storage",
+            "storage"
+        )
+
+        private val STORAGE_PREFIX_KEYWORDS = listOf(
+            // 한국어 (정확 일치 및 "저장공간 및 캐시" 등 포함)
+            "저장공간",
+            "저장 공간",
+            // 영어
             "storage & cache",
             "storage and cache",
             "storage usage"
         )
 
-        private val STORAGE_PREFIX_KEYWORDS = listOf(
-            "저장공간",
-            "저장 공간",
-            "storage & cache",
-            "storage and cache",
-            "storage usage"
+        private val STORAGE_EXCLUDED_KEYWORDS = listOf(
+            "clear",
+            "manage",
+            "삭제",
+            "지우기",
+            "관리"
         )
 
         private val CLEAR_CACHE_KEYWORDS = listOf(
@@ -370,12 +406,39 @@ class CacheCleanerService : AccessibilityService() {
 
         fun startCleaning(targets: List<TargetApp>): Boolean {
             val service = instance ?: return false
-            service.runSequentialCleaning(targets)
-            return true
+            return service.runSequentialCleaning(targets)
         }
 
         fun stopCleaning() {
             instance?.stopCleaningInternal()
+        }
+
+        fun consumeFinishedEvent(eventId: Long) {
+            _progressFlow.update { current ->
+                if (current.finishedEventId == eventId) {
+                    current.copy(
+                        completedCount = 0,
+                        finishedEventId = 0L,
+                        wasStoppedByUser = false
+                    )
+                } else {
+                    current
+                }
+            }
+        }
+
+        fun clearPendingFinishedEvent() {
+            _progressFlow.update { current ->
+                if (!current.isRunning && current.finishedEventId > 0L) {
+                    current.copy(
+                        completedCount = 0,
+                        finishedEventId = 0L,
+                        wasStoppedByUser = false
+                    )
+                } else {
+                    current
+                }
+            }
         }
     }
 }

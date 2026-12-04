@@ -1,16 +1,20 @@
 package com.oneclick.cleaner
 
+import android.content.Intent
 import android.os.Bundle
 import android.text.format.Formatter
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,7 +82,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -105,6 +108,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.oneclick.cleaner.service.CacheCleanerService
 import com.oneclick.cleaner.service.CleaningProgress
 import com.oneclick.cleaner.ui.CleanerUiState
 import com.oneclick.cleaner.ui.CleanerViewModel
@@ -128,64 +132,130 @@ enum class AppLanguageOption(val languageTag: String) {
 
 class MainActivity : AppCompatActivity() {
 
+    private var showSplash by mutableStateOf(true)
+    private var splashSessionId by mutableIntStateOf(0)
+    private var wasStopped: Boolean = false
+    private var skipNextStartSplash: Boolean = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val skipFromIntent = intent?.getBooleanExtra(EXTRA_SKIP_SPLASH, false) == true
+        showSplash = savedInstanceState?.getBoolean(STATE_SHOW_SPLASH, false) ?: !skipFromIntent
+
+        if (showSplash) {
+            CacheCleanerService.clearPendingFinishedEvent()
+        }
+
         setContent {
             val cleanerViewModel: CleanerViewModel = viewModel()
             val uiState by cleanerViewModel.uiState.collectAsStateWithLifecycle()
-            var showSplash by rememberSaveable { mutableStateOf(!hasShownSplashInProcess) }
 
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                 cleanerViewModel.onResumeCheck()
             }
 
             OneClickCleanerTheme(themeMode = uiState.themeMode) {
-                Crossfade(
-                    targetState = showSplash,
-                    animationSpec = tween(durationMillis = 350),
-                    label = "splash_to_main_transition",
-                ) { isSplashVisible ->
-                    if (isSplashVisible) {
-                        SplashScreen(
-                            onSplashFinished = {
-                                hasShownSplashInProcess = true
-                                showSplash = false
-                            },
-                        )
-                    } else {
-                        OneClickCleanerApp(
-                            uiState = uiState,
-                            onRefresh = cleanerViewModel::refreshPermissionsAndScan,
-                            onToggleApp = cleanerViewModel::toggleAppSelection,
-                            onSelectAll = cleanerViewModel::selectAllApps,
-                            onDeselectAll = cleanerViewModel::deselectAllApps,
-                            onSelectLargeCache = cleanerViewModel::selectLargeCacheApps,
-                            onStartCleaning = cleanerViewModel::startAutoCleaning,
-                            onStopCleaning = cleanerViewModel::stopAutoCleaning,
-                            onThemeModeChange = cleanerViewModel::setThemeMode,
-                        )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    OneClickCleanerApp(
+                        uiState = uiState,
+                        onRefresh = cleanerViewModel::refreshPermissionsAndScan,
+                        onToggleApp = cleanerViewModel::toggleAppSelection,
+                        onSelectAll = cleanerViewModel::selectAllApps,
+                        onDeselectAll = cleanerViewModel::deselectAllApps,
+                        onSelectLargeCache = cleanerViewModel::selectLargeCacheApps,
+                        onStartCleaning = {
+                            val result = cleanerViewModel.startAutoCleaning()
+                            if (result == CleanerViewModel.StartCleaningResult.Started) {
+                                skipNextStartSplash = true
+                            }
+                            result
+                        },
+                        onStopCleaning = cleanerViewModel::stopAutoCleaning,
+                        onConsumeCleaningFinished = cleanerViewModel::consumeCleaningFinishedEvent,
+                        onThemeModeChange = cleanerViewModel::setThemeMode,
+                        onLaunchExternalScreen = {
+                            skipNextStartSplash = true
+                        },
+                    )
+
+                    AnimatedVisibility(
+                        visible = showSplash,
+                        enter = EnterTransition.None,
+                        exit = fadeOut(animationSpec = tween(durationMillis = 350)),
+                    ) {
+                        SplashScreen(sessionId = splashSessionId) {
+                            showSplash = false
+                        }
                     }
                 }
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_SKIP_SPLASH, false)) {
+            skipNextStartSplash = true
+            showSplash = false
+        } else if ((intent.action == Intent.ACTION_MAIN) && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            skipNextStartSplash = false
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (wasStopped) {
+            wasStopped = false
+            val progress = CacheCleanerService.progressFlow.value
+            val isJustFinished = (progress.finishedEventId > 0L) &&
+                ((System.currentTimeMillis() - progress.finishedEventId) < RECENT_FINISH_WINDOW_MS)
+            val shouldSkip = skipNextStartSplash || progress.isRunning || isJustFinished
+            skipNextStartSplash = false
+            if (!shouldSkip) {
+                CacheCleanerService.clearPendingFinishedEvent()
+                splashSessionId++
+                showSplash = true
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 외부 화면 이동이 onStop 없이 끝난 경우에도 다음 재진입 스플래시에 영향을 주지 않도록 초기화
+        skipNextStartSplash = false
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            wasStopped = true
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_SHOW_SPLASH, showSplash)
+    }
+
     companion object {
-        // 화면 회전이나 앱 내 언어 변경(Activity 재생성) 시 스플래시가 중복 재생되지 않도록 유지
-        private var hasShownSplashInProcess: Boolean = false
+        const val EXTRA_SKIP_SPLASH = "com.oneclick.cleaner.EXTRA_SKIP_SPLASH"
+        private const val STATE_SHOW_SPLASH = "state_show_splash"
+        private const val RECENT_FINISH_WINDOW_MS = 10_000L
     }
 }
 
 @Composable
 private fun SplashScreen(
+    sessionId: Int,
     onSplashFinished: () -> Unit,
 ) {
     val fullTitle = stringResource(R.string.app_name)
-    var visibleCount by remember { mutableIntStateOf(0) }
+    var visibleCount by remember(sessionId) { mutableIntStateOf(0) }
 
-    LaunchedEffect(fullTitle) {
+    LaunchedEffect(sessionId, fullTitle) {
         visibleCount = 0
         for (i in 1..fullTitle.length) {
             delay(65L)
@@ -207,6 +277,11 @@ private fun SplashScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -235,7 +310,9 @@ private fun OneClickCleanerApp(
     onSelectLargeCache: () -> Unit,
     onStartCleaning: () -> CleanerViewModel.StartCleaningResult,
     onStopCleaning: () -> Unit,
+    onConsumeCleaningFinished: (Long) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onLaunchExternalScreen: () -> Unit,
 ) {
     val context = LocalContext.current
     val appVersionName = remember(context) {
@@ -245,7 +322,7 @@ private fun OneClickCleanerApp(
     val coroutineScope = rememberCoroutineScope()
     var currentTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
 
-    // 정리 완료/중지 스낵바 알림
+    // 정리 완료/중지 스낵바 알림 (1회 소비하여 재실행 시 이전 완료 메시지 중복 표시 방지)
     val completedMsgFormat = pluralStringResource(
         R.plurals.msg_cleaning_completed,
         uiState.cleaningProgress.completedCount,
@@ -254,17 +331,19 @@ private fun OneClickCleanerApp(
     val stoppedMsg = stringResource(R.string.msg_cleaning_stopped)
     val selectOneMsg = stringResource(R.string.msg_select_at_least_one)
 
-    var lastHandledFinishId by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(uiState.cleaningProgress.finishedEventId) {
         val eventId = uiState.cleaningProgress.finishedEventId
-        if ((eventId > 0L) && (eventId != lastHandledFinishId)) {
-            lastHandledFinishId = eventId
+        if (eventId > 0L) {
             val message = if (uiState.cleaningProgress.wasStoppedByUser) {
                 stoppedMsg
             } else {
                 completedMsgFormat
             }
-            snackbarHostState.showSnackbar(message)
+            onConsumeCleaningFinished(eventId)
+            coroutineScope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(message)
+            }
         }
     }
 
@@ -370,8 +449,14 @@ private fun OneClickCleanerApp(
             MainTab.HOME -> HomeScreen(
                 uiState = uiState,
                 contentPadding = innerPadding,
-                onOpenUsageSettings = { PermissionAndStorageHelper.openUsageAccessSettings(context) },
-                onOpenAccessibilitySettings = { PermissionAndStorageHelper.openAccessibilitySettings(context) },
+                onOpenUsageSettings = {
+                    onLaunchExternalScreen()
+                    PermissionAndStorageHelper.openUsageAccessSettings(context)
+                },
+                onOpenAccessibilitySettings = {
+                    onLaunchExternalScreen()
+                    PermissionAndStorageHelper.openAccessibilitySettings(context)
+                },
                 onToggleApp = onToggleApp,
                 onSelectAll = onSelectAll,
                 onDeselectAll = onDeselectAll,
@@ -381,10 +466,12 @@ private fun OneClickCleanerApp(
                     CleanerViewModel.StartCleaningResult.Started -> Unit
                     CleanerViewModel.StartCleaningResult.NoAppsSelected -> {
                         coroutineScope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
                             snackbarHostState.showSnackbar(selectOneMsg)
                         }
                     }
                     CleanerViewModel.StartCleaningResult.MissingAccessibilityPermission -> {
+                        onLaunchExternalScreen()
                         PermissionAndStorageHelper.openAccessibilitySettings(context)
                     }
                 }
@@ -394,8 +481,15 @@ private fun OneClickCleanerApp(
                 uiState = uiState,
                 contentPadding = innerPadding,
                 onThemeModeChange = onThemeModeChange,
-                onOpenUsageSettings = { PermissionAndStorageHelper.openUsageAccessSettings(context) },
-                onOpenAccessibilitySettings = { PermissionAndStorageHelper.openAccessibilitySettings(context) },
+                onOpenUsageSettings = {
+                    onLaunchExternalScreen()
+                    PermissionAndStorageHelper.openUsageAccessSettings(context)
+                },
+                onOpenAccessibilitySettings = {
+                    onLaunchExternalScreen()
+                    PermissionAndStorageHelper.openAccessibilitySettings(context)
+                },
+                onLaunchExternalScreen = onLaunchExternalScreen,
             )
         }
     }
@@ -446,10 +540,10 @@ private fun HomeScreen(
             )
         }
 
-        // 3. 앱 목록 헤더 + '캐시 용량이 큰 앱 선택(5MB+)' + 전체 선택/해제 버튼
+        // 3. 앱 목록 헤더 + '캐시 용량이 큰 앱 선택(>1MB)' + 전체 선택/해제 버튼
         if (uiState.apps.isNotEmpty()) {
             item(key = "list_header") {
-                val allSelected = uiState.selectedPackages.size == uiState.apps.size
+                val allSelected = uiState.areAllCacheAppsSelected
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -470,6 +564,7 @@ private fun HomeScreen(
                         )
                         TextButton(
                             onClick = if (allSelected) onDeselectAll else onSelectAll,
+                            enabled = uiState.hasSelectableCacheApps || uiState.selectedPackages.isNotEmpty(),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         ) {
                             Text(
@@ -859,6 +954,8 @@ private fun AppCacheRowCard(
     formattedCache: String,
     onToggle: () -> Unit,
 ) {
+    val isSelectable = item.cacheBytes > 0L
+
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
@@ -867,7 +964,7 @@ private fun AppCacheRowCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onToggle),
+            .clickable(enabled = isSelectable, onClick = onToggle),
     ) {
         Row(
             modifier = Modifier
@@ -937,8 +1034,9 @@ private fun AppCacheRowCard(
             Spacer(modifier = Modifier.width(4.dp))
 
             Checkbox(
-                checked = isSelected,
+                checked = isSelected && isSelectable,
                 onCheckedChange = { onToggle() },
+                enabled = isSelectable,
             )
         }
     }
@@ -1057,6 +1155,7 @@ private fun SettingsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     onOpenUsageSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onLaunchExternalScreen: () -> Unit,
 ) {
     var currentLanguageOption by remember { mutableStateOf(resolveCurrentLanguageOption()) }
 
@@ -1107,8 +1206,10 @@ private fun SettingsScreen(
                 label = stringResource(R.string.lang_system),
                 selected = currentLanguageOption == AppLanguageOption.SYSTEM,
                 onClick = {
-                    currentLanguageOption = AppLanguageOption.SYSTEM
-                    applyApplicationLanguage(AppLanguageOption.SYSTEM)
+                    if (currentLanguageOption != AppLanguageOption.SYSTEM) {
+                        currentLanguageOption = AppLanguageOption.SYSTEM
+                        applyApplicationLanguage(AppLanguageOption.SYSTEM)
+                    }
                 },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1116,8 +1217,10 @@ private fun SettingsScreen(
                 label = stringResource(R.string.lang_korean),
                 selected = currentLanguageOption == AppLanguageOption.KOREAN,
                 onClick = {
-                    currentLanguageOption = AppLanguageOption.KOREAN
-                    applyApplicationLanguage(AppLanguageOption.KOREAN)
+                    if (currentLanguageOption != AppLanguageOption.KOREAN) {
+                        currentLanguageOption = AppLanguageOption.KOREAN
+                        applyApplicationLanguage(AppLanguageOption.KOREAN)
+                    }
                 },
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1125,8 +1228,10 @@ private fun SettingsScreen(
                 label = stringResource(R.string.lang_english),
                 selected = currentLanguageOption == AppLanguageOption.ENGLISH,
                 onClick = {
-                    currentLanguageOption = AppLanguageOption.ENGLISH
-                    applyApplicationLanguage(AppLanguageOption.ENGLISH)
+                    if (currentLanguageOption != AppLanguageOption.ENGLISH) {
+                        currentLanguageOption = AppLanguageOption.ENGLISH
+                        applyApplicationLanguage(AppLanguageOption.ENGLISH)
+                    }
                 },
             )
         }
@@ -1169,6 +1274,7 @@ private fun SettingsScreen(
         val githubUrl = stringResource(R.string.github_repo_url)
         GitHubLinkCard(
             onOpenGitHub = {
+                onLaunchExternalScreen()
                 runCatching { uriHandler.openUri(githubUrl) }
             },
         )

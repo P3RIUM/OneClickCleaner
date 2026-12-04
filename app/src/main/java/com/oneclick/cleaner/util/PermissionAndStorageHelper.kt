@@ -102,7 +102,13 @@ object PermissionAndStorageHelper {
     fun openAccessibilitySettings(context: Context) {
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        runCatching {
+            context.startActivity(intent)
+        }.onFailure {
+            val fallbackIntent = Intent(Settings.ACTION_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(fallbackIntent) }
+        }
     }
 
     /**
@@ -175,11 +181,11 @@ object PermissionAndStorageHelper {
     }
 
     private fun drawableToImageBitmap(drawable: Drawable, maxPx: Int = 96): ImageBitmap {
-        if (drawable is BitmapDrawable && drawable.bitmap != null) {
+        if ((drawable is BitmapDrawable) && (drawable.bitmap != null) && !drawable.bitmap.isRecycled) {
             return drawable.bitmap.asImageBitmap()
         }
-        val width = drawable.intrinsicWidth.coerceIn(1, maxPx)
-        val height = drawable.intrinsicHeight.coerceIn(1, maxPx)
+        val width = drawable.intrinsicWidth.takeIf { it > 0 }?.coerceAtMost(maxPx) ?: maxPx
+        val height = drawable.intrinsicHeight.takeIf { it > 0 }?.coerceAtMost(maxPx) ?: maxPx
         val bitmap = createBitmap(width, height)
         val canvas = Canvas(bitmap)
         drawable.setBounds(0, 0, canvas.width, canvas.height)

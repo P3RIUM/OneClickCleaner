@@ -10,6 +10,7 @@ import com.oneclick.cleaner.service.TargetApp
 import com.oneclick.cleaner.ui.theme.ThemeMode
 import com.oneclick.cleaner.util.AppCacheItem
 import com.oneclick.cleaner.util.PermissionAndStorageHelper
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +40,18 @@ data class CleanerUiState(
 
     val allPermissionsGranted: Boolean
         get() = hasUsageStatsPermission && hasAccessibilityPermission
+
+    val hasSelectableCacheApps: Boolean
+        get() = apps.any { it.cacheBytes > 0L }
+
+    val areAllCacheAppsSelected: Boolean
+        get() = if (hasSelectableCacheApps) {
+            apps.asSequence()
+                .filter { it.cacheBytes > 0L }
+                .all { it.packageName in selectedPackages }
+        } else {
+            selectedPackages.isNotEmpty()
+        }
 }
 
 class CleanerViewModel(application: Application) : AndroidViewModel(application) {
@@ -84,6 +97,9 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
         )
     )
 
+    private var lastScannedFinishId: Long = 0L
+    private var scanJob: Job? = null
+
     init {
         refreshPermissionsAndScan()
 
@@ -93,11 +109,21 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
                 .map { it.finishedEventId }
                 .distinctUntilChanged()
                 .collect { finishedEventId ->
-                    if (finishedEventId > 0L) {
-                        scanApps()
-                    }
+                    scanIfNeededForFinishEvent(finishedEventId)
                 }
         }
+    }
+
+    private fun scanIfNeededForFinishEvent(eventId: Long) {
+        if ((eventId > 0L) && (eventId != lastScannedFinishId)) {
+            lastScannedFinishId = eventId
+            scanApps()
+        }
+    }
+
+    fun consumeCleaningFinishedEvent(eventId: Long) {
+        scanIfNeededForFinishEvent(eventId)
+        CacheCleanerService.consumeFinishedEvent(eventId)
     }
 
     fun onResumeCheck() {
@@ -112,8 +138,10 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
             )
         }
 
-        // 권한이 새로 허용되었거나 앱 목록이 비어 있으면 즉시 스캔
-        if ((!prevUsage && nowUsage) || internalState.value.apps.isEmpty()) {
+        // 권한이 새로 허용되었거나, 현재 스캔 중이 아닌데 목록이 비어 있으면 스캔
+        val usagePermissionJustGranted = !prevUsage && nowUsage
+        val needsInitialScan = internalState.value.apps.isEmpty() && (scanJob?.isActive != true)
+        if (usagePermissionJustGranted || needsInitialScan) {
             scanApps()
         }
     }
@@ -131,17 +159,23 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun scanApps() {
-        viewModelScope.launch {
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
             internalState.update { it.copy(isLoadingApps = true) }
             val scannedApps = PermissionAndStorageHelper.scanUserAppsCache(appContext)
 
             // 기본적으로 실질적인 캐시(> 64KB, 빈 파일시스템 블록 제외)가 있는 앱들을 자동 체크합니다.
             val defaultSelected = scannedApps
+                .asSequence()
                 .filter { it.cacheBytes >= MIN_AUTO_SELECT_CACHE_BYTES }
                 .map { it.packageName }
                 .toSet()
                 .ifEmpty {
-                    scannedApps.filter { it.cacheBytes > 0L }.map { it.packageName }.toSet()
+                    scannedApps
+                        .asSequence()
+                        .filter { it.cacheBytes > 0L }
+                        .map { it.packageName }
+                        .toSet()
                 }
 
             internalState.update {
@@ -156,18 +190,29 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleAppSelection(packageName: String) {
         internalState.update { current ->
+            val targetApp = current.apps.firstOrNull { it.packageName == packageName }
             val updated = if (packageName in current.selectedPackages) {
                 current.selectedPackages - packageName
-            } else {
+            } else if ((targetApp != null) && (targetApp.cacheBytes > 0L)) {
                 current.selectedPackages + packageName
+            } else {
+                current.selectedPackages
             }
             current.copy(selectedPackages = updated)
         }
     }
 
+    /**
+     * 캐시가 존재하는(> 0B) 앱만 전체 선택합니다. 캐시가 0인 앱은 선택되지 않습니다.
+     */
     fun selectAllApps() {
         internalState.update { current ->
-            current.copy(selectedPackages = current.apps.map { it.packageName }.toSet())
+            val selectablePackages = current.apps
+                .asSequence()
+                .filter { it.cacheBytes > 0L }
+                .map { it.packageName }
+                .toSet()
+            current.copy(selectedPackages = selectablePackages)
         }
     }
 
@@ -178,14 +223,14 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * 현재 선택 상태와 무관하게 캐시 용량이 5MB 이상인 앱만 선택하고,
-     * 5MB 미만인 앱은 모두 선택 해제합니다.
+     * 현재 선택 상태와 무관하게 캐시 용량이 1MB 초과인 앱만 선택하고,
+     * 1MB 이하인 앱은 모두 선택 해제합니다.
      */
     fun selectLargeCacheApps() {
         internalState.update { current ->
             val largeCachePackages = current.apps
                 .asSequence()
-                .filter { it.cacheBytes >= LARGE_CACHE_THRESHOLD_BYTES }
+                .filter { it.cacheBytes > LARGE_CACHE_THRESHOLD_BYTES }
                 .map { it.packageName }
                 .toSet()
             current.copy(selectedPackages = largeCachePackages)
@@ -212,10 +257,16 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
             return StartCleaningResult.MissingAccessibilityPermission
         }
 
+        if (CacheCleanerService.progressFlow.value.isRunning) {
+            return StartCleaningResult.Started
+        }
+
         val state = internalState.value
         val targets = state.apps
-            .filter { it.packageName in state.selectedPackages }
+            .asSequence()
+            .filter { (it.cacheBytes > 0L) && (it.packageName in state.selectedPackages) }
             .map { TargetApp(packageName = it.packageName, appName = it.appName) }
+            .toList()
 
         if (targets.isEmpty()) {
             return StartCleaningResult.NoAppsSelected
@@ -243,7 +294,7 @@ class CleanerViewModel(application: Application) : AndroidViewModel(application)
         // Android 파일시스템 빈 캐시 디렉토리 기본 블록(12~32KB)을 제외하고 실질적 캐시가 있는 앱 자동 선택 기준
         private const val MIN_AUTO_SELECT_CACHE_BYTES = 64L * 1024L
 
-        // '캐시 용량이 큰 앱 선택' 기준: 5MB (5 * 1024 * 1024 bytes)
-        const val LARGE_CACHE_THRESHOLD_BYTES = 5L * 1024L * 1024L
+        // '캐시 용량이 큰 앱 선택' 기준: 1MB 초과 (1 * 1024 * 1024 bytes)
+        const val LARGE_CACHE_THRESHOLD_BYTES = 1L * 1024L * 1024L
     }
 }

@@ -23,7 +23,7 @@
     <string name="section_app_list_title">Installed Apps (%1$d)</string>
     <string name="action_select_all">Select All</string>
     <string name="action_deselect_all">Deselect All</string>
-    <string name="action_select_large_cache">Select Large Cache (5MB+)</string>
+    <string name="action_select_large_cache">Select Large Cache (&gt;1MB)</string>
     <string name="loading_apps">Scanning app cache sizes…</string>
     <string name="empty_cache_title">All Clean!</string>
     <string name="empty_cache_subtitle">No user apps were found on this device.</string>
